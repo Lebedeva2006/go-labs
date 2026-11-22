@@ -2,6 +2,7 @@ package create
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,10 +16,11 @@ type Usecase struct {
 	history historyRepository
 	tx      txManager
 	m       metrics
+	log     *slog.Logger
 }
 
-func New(trips tripRepository, history historyRepository, tx txManager, m metrics) *Usecase {
-	return &Usecase{trips: trips, history: history, tx: tx, m: m}
+func New(trips tripRepository, history historyRepository, tx txManager, m metrics, log *slog.Logger) *Usecase {
+	return &Usecase{trips: trips, history: history, tx: tx, m: m, log: log}
 }
 
 func (u *Usecase) Execute(ctx context.Context, in model.CreateTripInput) (domain.Trip, error) {
@@ -40,5 +42,6 @@ func (u *Usecase) Execute(ctx context.Context, in model.CreateTripInput) (domain
 		return domain.Trip{}, err
 	}
 	u.m.TripCreated(ctx)
+	u.log.InfoContext(ctx, "trip created", "trip_id", trip.ID.String())
 	return trip, nil
 }

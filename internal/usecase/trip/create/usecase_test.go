@@ -1,8 +1,10 @@
 package create_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/google/uuid"
@@ -44,6 +46,8 @@ func TestExecute(t *testing.T) {
 			hist := NewMockhistoryRepository(ctrl)
 			tx := NewMocktxManager(ctrl)
 			m := NewMockmetrics(ctrl)
+			var buf bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&buf, nil))
 			if tt.useRepo {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
 				m.EXPECT().TripCreated(gomock.Any()).Return().AnyTimes()
@@ -52,7 +56,7 @@ func TestExecute(t *testing.T) {
 					hist.EXPECT().Create(gomock.Any(), gomock.Any(), nil, domain.TripStatusActive, gomock.Any()).Return(nil)
 				}
 			}
-			_, err := create.New(trips, hist, tx, m).Execute(context.Background(), tt.in())
+			_, err := create.New(trips, hist, tx, m, log).Execute(context.Background(), tt.in())
 			if tt.name == "invalid input" {
 				var ve *domain.ValidationError
 				if !errors.As(err, &ve) {

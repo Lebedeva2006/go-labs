@@ -2,6 +2,7 @@ package finish
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,10 +15,11 @@ type Usecase struct {
 	history historyRepository
 	tx      txManager
 	m       metrics
+	log     *slog.Logger
 }
 
-func New(trips tripRepository, history historyRepository, tx txManager, m metrics) *Usecase {
-	return &Usecase{trips: trips, history: history, tx: tx, m: m}
+func New(trips tripRepository, history historyRepository, tx txManager, m metrics, log *slog.Logger) *Usecase {
+	return &Usecase{trips: trips, history: history, tx: tx, m: m, log: log}
 }
 
 func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (domain.Trip, error) {
@@ -41,5 +43,6 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (domain.Trip, error
 		return domain.Trip{}, err
 	}
 	u.m.TripCompleted(ctx)
+	u.log.InfoContext(ctx, "trip completed", "trip_id", sid)
 	return u.trips.GetByID(ctx, sid)
 }

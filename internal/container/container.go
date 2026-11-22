@@ -53,9 +53,9 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	history := repository.NewTripStatusHistoryRepository(pool, cfg.DatabaseQueryTimeout)
 
 	srv := &server.Server{
-		Create:       createh.New(createuc.New(trips, history, tx, metrics), log),
+		Create:       createh.New(createuc.New(trips, history, tx, metrics, log), log),
 		Get:          geth.New(getuc.New(trips), log),
-		Finish:       finishh.New(finishuc.New(trips, history, tx, metrics), log),
+		Finish:       finishh.New(finishuc.New(trips, history, tx, metrics, log), log),
 		Pool:         postgres.PoolPinger{Pool: pool},
 		QueryTimeout: cfg.DatabaseQueryTimeout,
 		Log:          log,
