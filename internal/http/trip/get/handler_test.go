@@ -1,6 +1,7 @@
 package get_test
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +46,7 @@ func TestGetHandler(t *testing.T) {
 			mockUC := NewMockusecase(ctrl)
 			tt.mockSetup(mockUC)
 
-			h := get.New(mockUC, nil)
+			h := get.New(mockUC, slog.New(slog.DiscardHandler))
 
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/trips/"+id.String(), nil)
 			rr := httptest.NewRecorder()

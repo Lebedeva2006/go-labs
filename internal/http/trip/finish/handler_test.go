@@ -1,6 +1,7 @@
 package finish_test
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,6 +38,14 @@ func TestFinishHandler(t *testing.T) {
 			wantStatus: http.StatusConflict,
 			wantCode:   "trip_completed",
 		},
+		{
+			name: "not found",
+			mockSetup: func(m *Mockusecase) {
+				m.EXPECT().Execute(gomock.Any(), id).Return(domain.Trip{}, domain.ErrTripNotFound)
+			},
+			wantStatus: http.StatusNotFound,
+			wantCode:   "trip_not_found",
+		},
 	}
 
 	for _, tt := range tests {
@@ -45,7 +54,7 @@ func TestFinishHandler(t *testing.T) {
 			mockUC := NewMockusecase(ctrl)
 			tt.mockSetup(mockUC)
 
-			h := finish.New(mockUC, nil)
+			h := finish.New(mockUC, slog.New(slog.DiscardHandler))
 
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/trips/"+id.String()+"/finish", nil)
 			rr := httptest.NewRecorder()
