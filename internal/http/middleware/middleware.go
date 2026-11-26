@@ -90,14 +90,18 @@ func Metrics() (func(http.Handler) http.Handler, error) {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
-			base := metric.WithAttributes(attribute.String("http.request.method", r.Method))
-			active.Add(r.Context(), 1, base)
-			defer active.Add(r.Context(), -1, base)
+			method := attribute.String("http.request.method", r.Method)
+			routeAttr := attribute.String("http.route", route(r))
+
+			activeAttrs := metric.WithAttributes(method, routeAttr)
+			active.Add(r.Context(), 1, activeAttrs)
+			defer active.Add(r.Context(), -1, activeAttrs)
+
 			sw := &statusWriter{ResponseWriter: w}
 			next.ServeHTTP(sw, r)
+
 			dur.Record(r.Context(), time.Since(start).Seconds(), metric.WithAttributes(
-				attribute.String("http.request.method", r.Method),
-				attribute.String("http.route", route(r)),
+				method, routeAttr,
 				attribute.Int("http.response.status_code", sw.status),
 			))
 		})

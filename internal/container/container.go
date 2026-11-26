@@ -62,19 +62,16 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 
 	router := chi.NewRouter()
+	router.Use(middleware.Recover(log), middleware.Tracing, middleware.Logging(log))
+
 	mw, err := middleware.Metrics()
 	if err != nil {
 		return nil, err
 	}
-	router.Use(
-		middleware.Recover(log),
-		middleware.Tracing,
-		middleware.Logging(log),
-		mw,
-	)
 
 	handler := api.HandlerWithOptions(srv, api.ChiServerOptions{
-		BaseRouter: router,
+		BaseRouter:  router,
+		Middlewares: []api.MiddlewareFunc{mw},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.WarnContext(r.Context(), "invalid request parameter", "error", err)
 			response.BadRequest(w, r, "invalid request parameter")
