@@ -59,3 +59,11 @@ func (s *Server) Ready(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
+
+func (s *Server) CreateTripPosition(w http.ResponseWriter, _ *http.Request, _ api.TripId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+func (s *Server) ListTripPositions(w http.ResponseWriter, _ *http.Request, _ api.TripId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
