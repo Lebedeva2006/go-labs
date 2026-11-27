@@ -137,3 +137,152 @@ func TestTransactionRollback(t *testing.T) {
 		t.Fatalf("rollback failed: trips=%d history=%d", trCount, histCount)
 	}
 }
+
+func createTrip(t *testing.T, pool *pgxpool.Pool, trips *repository.TripRepository) domain.Trip {
+	t.Helper()
+	tr := newTrip()
+	cleanup(t, pool, tr.ID)
+	if err := trips.Create(context.Background(), tr); err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+func nowMicro() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
+func TestAddAndListPositions(t *testing.T) {
+	pool, trips, _, _ := setup(t)
+	tr := createTrip(t, pool, trips)
+	ctx := context.Background()
+
+	p, err := trips.AddPosition(ctx, domain.Position{
+		TripID:     tr.ID,
+		Coords:     domain.Coordinates{Latitude: 59.9, Longitude: 30.3},
+		RecordedAt: nowMicro(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID == 0 {
+		t.Fatal("expected generated id")
+	}
+
+	list, err := trips.ListPositions(ctx, tr.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != p.ID || list[0].TripID != tr.ID {
+		t.Fatalf("unexpected list: %+v", list)
+	}
+}
+
+func TestListPositions_EmptyAndOrder(t *testing.T) {
+	pool, trips, _, _ := setup(t)
+	tr := createTrip(t, pool, trips)
+	ctx := context.Background()
+
+	empty, err := trips.ListPositions(ctx, tr.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("want empty non-nil slice, got %#v", empty)
+	}
+
+	base := nowMicro()
+	times := []time.Time{base.Add(2 * time.Second), base, base}
+	ids := make([]int64, 0, len(times))
+	for _, at := range times {
+		p, err := trips.AddPosition(ctx, domain.Position{
+			TripID: tr.ID, Coords: domain.Coordinates{Latitude: 1, Longitude: 1}, RecordedAt: at,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.ID)
+	}
+
+	list, err := trips.ListPositions(ctx, tr.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int64{ids[1], ids[2], ids[0]}
+	for i, p := range list {
+		if p.ID != want[i] {
+			t.Fatalf("position %d: id=%d, want %d (list=%+v)", i, p.ID, want[i], list)
+		}
+	}
+}
+
+func TestTouchLastPosition_NeverMovesBack(t *testing.T) {
+	pool, trips, _, _ := setup(t)
+	tr := createTrip(t, pool, trips)
+	ctx := context.Background()
+
+	middle := nowMicro()
+	older := middle.Add(-time.Hour)
+	newer := middle.Add(time.Hour)
+
+	check := func(want time.Time) {
+		t.Helper()
+		got, err := trips.GetByID(ctx, tr.ID.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.LastPositionAt == nil || !got.LastPositionAt.Equal(want) {
+			t.Fatalf("last_position_at = %v, want %v", got.LastPositionAt, want)
+		}
+	}
+
+	steps := []struct {
+		at   time.Time
+		want time.Time
+	}{
+		{middle, middle},
+		{newer, newer},
+		{older, newer},
+	}
+	for _, s := range steps {
+		if err := trips.TouchLastPosition(ctx, tr.ID.String(), s.at); err != nil {
+			t.Fatal(err)
+		}
+		check(s.want)
+	}
+}
+
+func TestPositionTransactionRollback(t *testing.T) {
+	pool, trips, _, tx := setup(t)
+	tr := createTrip(t, pool, trips)
+	boom := errors.New("boom")
+	at := nowMicro()
+
+	err := tx.Do(context.Background(), func(ctx context.Context) error {
+		if _, err := trips.AddPosition(ctx, domain.Position{
+			TripID: tr.ID, Coords: domain.Coordinates{Latitude: 1, Longitude: 1}, RecordedAt: at,
+		}); err != nil {
+			return err
+		}
+		if err := trips.TouchLastPosition(ctx, tr.ID.String(), at); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("got %v, want boom", err)
+	}
+
+	list, err := trips.ListPositions(context.Background(), tr.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("position was not rolled back: %+v", list)
+	}
+	got, err := trips.GetByID(context.Background(), tr.ID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastPositionAt != nil {
+		t.Fatalf("last_position_at was not rolled back: %v", got.LastPositionAt)
+	}
+}

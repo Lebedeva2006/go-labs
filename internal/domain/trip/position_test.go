@@ -21,10 +21,10 @@ func TestPosition_Validate(t *testing.T) {
 		{"future within skew (30s)", func(p *Position) { p.RecordedAt = now.Add(30 * time.Second) }, ""},
 		{"future exactly at skew (1m)", func(p *Position) { p.RecordedAt = now.Add(time.Minute) }, ""},
 		{"future beyond skew (2m)", func(p *Position) { p.RecordedAt = now.Add(2 * time.Minute) }, "recorded_at"},
-		{"latitude too high", func(p *Position) { p.Coords.Latitude = 91 }, "latitude"},
-		{"latitude too low", func(p *Position) { p.Coords.Latitude = -91 }, "latitude"},
-		{"longitude too high", func(p *Position) { p.Coords.Longitude = 181 }, "longitude"},
-		{"longitude too low", func(p *Position) { p.Coords.Longitude = -181 }, "longitude"},
+		{"latitude too high", func(p *Position) { p.Coords.Latitude = 91 }, fieldLatitude},
+		{"latitude too low", func(p *Position) { p.Coords.Latitude = -91 }, fieldLatitude},
+		{"longitude too high", func(p *Position) { p.Coords.Longitude = 181 }, fieldLongitude},
+		{"longitude too low", func(p *Position) { p.Coords.Longitude = -181 }, fieldLongitude},
 	}
 
 	for _, tt := range tests {
