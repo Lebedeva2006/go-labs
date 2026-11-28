@@ -9,14 +9,21 @@ import (
 )
 
 type Usecase struct {
-	trips tripRepository
-	tx    txManager
-	m     metrics
-	now   func() time.Time
+	trips  tripRepository
+	tx     txManager
+	m      metrics
+	cancel canceller
+	now    func() time.Time
 }
 
-func New(trips tripRepository, tx txManager, m metrics) *Usecase {
-	return &Usecase{trips: trips, tx: tx, m: m, now: func() time.Time { return time.Now().UTC() }}
+func New(trips tripRepository, tx txManager, m metrics, cancel canceller) *Usecase {
+	return &Usecase{
+		trips:  trips,
+		tx:     tx,
+		m:      m,
+		cancel: cancel,
+		now:    func() time.Time { return time.Now().UTC() },
+	}
 }
 
 func (u *Usecase) Execute(ctx context.Context, in model.AddPositionInput) (domain.Position, error) {
@@ -49,5 +56,6 @@ func (u *Usecase) Execute(ctx context.Context, in model.AddPositionInput) (domai
 	}
 
 	u.m.PositionSaved(ctx)
+	u.cancel.Cancel(in.TripID)
 	return saved, nil
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
 )
 
@@ -19,5 +21,8 @@ type (
 	}
 	metrics interface {
 		PositionSaved(ctx context.Context)
+	}
+	canceller interface {
+		Cancel(tripID uuid.UUID)
 	}
 )

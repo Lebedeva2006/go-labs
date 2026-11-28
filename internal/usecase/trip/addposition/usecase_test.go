@@ -39,33 +39,38 @@ func newInput(tripID uuid.UUID, recordedAt time.Time) model.AddPositionInput {
 	}
 }
 
+func activeTrip(trips *MocktripRepository, id uuid.UUID) {
+	trips.EXPECT().GetByID(gomock.Any(), id.String()).
+		Return(domain.Trip{ID: id, Status: domain.TripStatusActive}, nil)
+}
+
 func TestExecute(t *testing.T) {
 	boom := errors.New(errMsgRepoFailure)
 
 	tests := []struct {
 		name       string
 		recordedAt time.Time
-		setup      func(trips *MocktripRepository, tx *MocktxManager, m *Mockmetrics, id uuid.UUID)
+		setup      func(trips *MocktripRepository, tx *MocktxManager, m *Mockmetrics, c *Mockcanceller, id uuid.UUID)
 		wantErr    error
-		wantField  string // непустое: ожидаем *ValidationError с этим полем
+		wantField  string
 	}{
 		{
 			name:       caseSuccess,
 			recordedAt: time.Now().UTC(),
-			setup: func(trips *MocktripRepository, tx *MocktxManager, m *Mockmetrics, id uuid.UUID) {
+			setup: func(trips *MocktripRepository, tx *MocktxManager, m *Mockmetrics, c *Mockcanceller, id uuid.UUID) {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
-				trips.EXPECT().GetByID(gomock.Any(), id.String()).
-					Return(domain.Trip{ID: id, Status: domain.TripStatusActive}, nil)
+				activeTrip(trips, id)
 				trips.EXPECT().AddPosition(gomock.Any(), gomock.Any()).
 					Return(domain.Position{ID: savedPositionID, TripID: id}, nil)
 				trips.EXPECT().TouchLastPosition(gomock.Any(), id.String(), gomock.Any()).Return(nil)
 				m.EXPECT().PositionSaved(gomock.Any())
+				c.EXPECT().Cancel(id)
 			},
 		},
 		{
 			name:       caseCompleted,
 			recordedAt: time.Now().UTC(),
-			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, id uuid.UUID) {
+			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, _ *Mockcanceller, id uuid.UUID) {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
 				trips.EXPECT().GetByID(gomock.Any(), id.String()).
 					Return(domain.Trip{ID: id, Status: domain.TripStatusCompleted}, nil)
@@ -75,7 +80,7 @@ func TestExecute(t *testing.T) {
 		{
 			name:       caseNotFound,
 			recordedAt: time.Now().UTC(),
-			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, id uuid.UUID) {
+			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, _ *Mockcanceller, id uuid.UUID) {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
 				trips.EXPECT().GetByID(gomock.Any(), id.String()).Return(domain.Trip{}, domain.ErrTripNotFound)
 			},
@@ -84,16 +89,15 @@ func TestExecute(t *testing.T) {
 		{
 			name:       caseFuture,
 			recordedAt: time.Now().UTC().Add(futureOffset),
-			setup:      func(*MocktripRepository, *MocktxManager, *Mockmetrics, uuid.UUID) {},
+			setup:      func(*MocktripRepository, *MocktxManager, *Mockmetrics, *Mockcanceller, uuid.UUID) {},
 			wantField:  fieldRecordedAt,
 		},
 		{
 			name:       caseAddFails,
 			recordedAt: time.Now().UTC(),
-			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, id uuid.UUID) {
+			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, _ *Mockcanceller, id uuid.UUID) {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
-				trips.EXPECT().GetByID(gomock.Any(), id.String()).
-					Return(domain.Trip{ID: id, Status: domain.TripStatusActive}, nil)
+				activeTrip(trips, id)
 				trips.EXPECT().AddPosition(gomock.Any(), gomock.Any()).Return(domain.Position{}, boom)
 			},
 			wantErr: boom,
@@ -101,10 +105,9 @@ func TestExecute(t *testing.T) {
 		{
 			name:       caseTouchFails,
 			recordedAt: time.Now().UTC(),
-			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, id uuid.UUID) {
+			setup: func(trips *MocktripRepository, tx *MocktxManager, _ *Mockmetrics, _ *Mockcanceller, id uuid.UUID) {
 				tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runTx)
-				trips.EXPECT().GetByID(gomock.Any(), id.String()).
-					Return(domain.Trip{ID: id, Status: domain.TripStatusActive}, nil)
+				activeTrip(trips, id)
 				trips.EXPECT().AddPosition(gomock.Any(), gomock.Any()).
 					Return(domain.Position{ID: savedPositionID, TripID: id}, nil)
 				trips.EXPECT().TouchLastPosition(gomock.Any(), id.String(), gomock.Any()).Return(boom)
@@ -119,10 +122,11 @@ func TestExecute(t *testing.T) {
 			trips := NewMocktripRepository(ctrl)
 			tx := NewMocktxManager(ctrl)
 			m := NewMockmetrics(ctrl)
+			c := NewMockcanceller(ctrl)
 			id := uuid.New()
-			tt.setup(trips, tx, m, id)
+			tt.setup(trips, tx, m, c, id)
 
-			got, err := addposition.New(trips, tx, m).Execute(context.Background(), newInput(id, tt.recordedAt))
+			got, err := addposition.New(trips, tx, m, c).Execute(context.Background(), newInput(id, tt.recordedAt))
 
 			if tt.wantField != "" {
 				var ve *domain.ValidationError

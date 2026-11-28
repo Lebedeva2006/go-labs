@@ -26,6 +26,7 @@ import (
 	finishuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/finish"
 	getuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/get"
 	listpositionsuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/listpositions"
+	"github.com/Lebedeva2006/go-labs/internal/worker/positions"
 )
 
 type Container struct {
@@ -55,12 +56,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	tx := transaction.NewTxManager(pool)
 	trips := repository.NewTripRepository(pool, cfg.DatabaseQueryTimeout)
 	history := repository.NewTripStatusHistoryRepository(pool, cfg.DatabaseQueryTimeout)
+	queue := positions.NewQueue(cfg.PositionQueueSize)
 
 	srv := &server.Server{
 		Create:        createh.New(createuc.New(trips, history, tx, metrics, log), log),
 		Get:           geth.New(getuc.New(trips), log),
 		Finish:        finishh.New(finishuc.New(trips, history, tx, metrics, log), log),
-		AddPosition:   addpositionh.New(addpositionuc.New(trips, tx, metrics), log),
+		AddPosition:   addpositionh.New(addpositionuc.New(trips, tx, metrics, queue), log),
 		ListPositions: listpositionsh.New(listpositionsuc.New(trips), log),
 		Pool:          postgres.PoolPinger{Pool: pool},
 		QueryTimeout:  cfg.DatabaseQueryTimeout,
