@@ -286,3 +286,82 @@ func TestPositionTransactionRollback(t *testing.T) {
 		t.Fatalf("last_position_at was not rolled back: %v", got.LastPositionAt)
 	}
 }
+
+const staleAfter = time.Minute
+
+func ageTrip(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, startedAgo time.Duration) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(),
+		`UPDATE trips SET started_at = now() - make_interval(secs => $2) WHERE id = $1`,
+		id, startedAgo.Seconds())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListStale(t *testing.T) {
+	pool, trips, _, _ := setup(t)
+	ctx := context.Background()
+
+	noCoords := createTrip(t, pool, trips)
+	ageTrip(t, pool, noCoords.ID, time.Hour)
+
+	fresh := createTrip(t, pool, trips)
+	_ = fresh
+
+	staleButFreshPos := createTrip(t, pool, trips)
+	ageTrip(t, pool, staleButFreshPos.ID, time.Hour)
+	if err := trips.TouchLastPosition(ctx, staleButFreshPos.ID.String(), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	completed := createTrip(t, pool, trips)
+	ageTrip(t, pool, completed.ID, time.Hour)
+	if err := trips.Finish(ctx, completed.ID.String(), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := trips.ListStale(ctx, staleAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[uuid.UUID]bool{}
+	for _, s := range got {
+		found[s.ID] = true
+	}
+	if !found[noCoords.ID] {
+		t.Error("trip without positions must be selected")
+	}
+	for name, id := range map[string]uuid.UUID{
+		"fresh": fresh.ID, "recent position": staleButFreshPos.ID, "completed": completed.ID,
+	} {
+		if found[id] {
+			t.Errorf("%s trip must not be selected", name)
+		}
+	}
+}
+
+func TestListStale_OldestFirst(t *testing.T) {
+	pool, trips, _, _ := setup(t)
+	older := createTrip(t, pool, trips)
+	newer := createTrip(t, pool, trips)
+	ageTrip(t, pool, older.ID, 3*time.Hour)
+	ageTrip(t, pool, newer.ID, 2*time.Hour)
+
+	got, err := trips.ListStale(context.Background(), staleAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posOlder, posNewer := -1, -1
+	for i, s := range got {
+		switch s.ID {
+		case older.ID:
+			posOlder = i
+		case newer.ID:
+			posNewer = i
+		}
+	}
+	if posOlder < 0 || posNewer < 0 || posOlder > posNewer {
+		t.Fatalf("older must come first: older=%d newer=%d", posOlder, posNewer)
+	}
+}

@@ -14,6 +14,10 @@ type Position struct {
 	Coords     Coordinates
 	RecordedAt time.Time
 }
+type StaleTrip struct {
+	ID       uuid.UUID
+	DriverID uuid.UUID
+}
 
 func (p Position) Validate(now time.Time) error {
 	if err := p.Coords.Validate(); err != nil {
