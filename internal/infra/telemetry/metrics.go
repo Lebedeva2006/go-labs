@@ -8,12 +8,14 @@ import (
 )
 
 type Metrics struct {
-	created   metric.Int64Counter
-	completed metric.Int64Counter
+	created        metric.Int64Counter
+	completed      metric.Int64Counter
+	positionsSaved metric.Int64Counter
 }
 
 func NewMetrics() (*Metrics, error) {
 	m := otel.Meter("trip-service")
+
 	c, err := m.Int64Counter("tripgo.trips.created", metric.WithDescription("Number of created trips"))
 	if err != nil {
 		return nil, err
@@ -22,7 +24,12 @@ func NewMetrics() (*Metrics, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Metrics{created: c, completed: d}, nil
+	p, err := m.Int64Counter("tripgo.positions.saved", metric.WithDescription("Number of saved trip positions"))
+	if err != nil {
+		return nil, err
+	}
+
+	return &Metrics{created: c, completed: d, positionsSaved: p}, nil
 }
 
 func (m *Metrics) TripCreated(ctx context.Context) {
@@ -31,4 +38,8 @@ func (m *Metrics) TripCreated(ctx context.Context) {
 
 func (m *Metrics) TripCompleted(ctx context.Context) {
 	m.completed.Add(ctx, 1)
+}
+
+func (m *Metrics) PositionSaved(ctx context.Context) {
+	m.positionsSaved.Add(ctx, 1)
 }

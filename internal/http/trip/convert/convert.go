@@ -28,3 +28,20 @@ func ToAPITrip(t domain.Trip) api.Trip {
 	trip.LastPositionAt = t.LastPositionAt
 	return trip
 }
+
+func ToAPIPosition(p domain.Position) api.TripPosition {
+	return api.TripPosition{
+		Id:          p.ID,
+		TripId:      p.TripID,
+		Coordinates: api.Coordinates{Latitude: p.Coords.Latitude, Longitude: p.Coords.Longitude},
+		RecordedAt:  p.RecordedAt,
+	}
+}
+
+func ToAPIPositions(ps []domain.Position) api.TripPositionsResponse {
+	out := make([]api.TripPosition, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, ToAPIPosition(p))
+	}
+	return api.TripPositionsResponse{Positions: out}
+}
