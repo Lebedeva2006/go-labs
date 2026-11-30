@@ -18,6 +18,13 @@ type Config struct {
 	DatabaseConnectTimeout  time.Duration
 	DatabaseQueryTimeout    time.Duration
 	DatabaseMaxConnLifetime time.Duration
+
+	PositionCheckInterval time.Duration
+	PositionStaleAfter    time.Duration
+	PositionWorkers       int
+	PositionQueueSize     int
+	PushHTTPURL           string
+	PushRequestTimeout    time.Duration
 }
 
 func Load() (Config, error) {
@@ -69,6 +76,31 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.PositionCheckInterval, err = optionalDuration("POSITION_CHECK_INTERVAL", 30*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PositionStaleAfter, err = optionalDuration("POSITION_STALE_AFTER", 60*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PositionWorkers, err = optionalInt("POSITION_WORKERS", 4)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PositionQueueSize, err = optionalInt("POSITION_QUEUE_SIZE", 100)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PushHTTPURL, err = requireString("PUSH_HTTP_URL")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PushRequestTimeout, err = optionalDuration("PUSH_REQUEST_TIMEOUT", time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
 }
 
@@ -96,6 +128,30 @@ func requireDuration(key string) (time.Duration, error) {
 	raw, err := requireString(key)
 	if err != nil {
 		return 0, err
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: env var %s must be a valid duration (e.g. \"5s\"): %w", key, err)
+	}
+	return value, nil
+}
+
+func optionalInt(key string, def int) (int, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok || raw == "" {
+		return def, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: env var %s must be an integer: %w", key, err)
+	}
+	return value, nil
+}
+
+func optionalDuration(key string, def time.Duration) (time.Duration, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok || raw == "" {
+		return def, nil
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil {
