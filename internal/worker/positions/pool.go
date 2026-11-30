@@ -6,7 +6,9 @@ import (
 	"sync"
 	"time"
 
-	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Pool struct {
@@ -16,10 +18,11 @@ type Pool struct {
 	timeout time.Duration
 	log     *slog.Logger
 	wg      sync.WaitGroup
+	m       metrics
 }
 
-func NewPool(q *Queue, push pusher, workers int, timeout time.Duration, log *slog.Logger) *Pool {
-	return &Pool{queue: q, push: push, workers: workers, timeout: timeout, log: log}
+func NewPool(q *Queue, push pusher, workers int, timeout time.Duration, log *slog.Logger, m metrics) *Pool {
+	return &Pool{queue: q, push: push, workers: workers, timeout: timeout, log: log, m: m}
 }
 
 func (p *Pool) Start() {
@@ -50,10 +53,30 @@ func (p *Pool) worker() {
 	}
 }
 
-func (p *Pool) handle(t domain.StaleTrip) {
+func (p *Pool) handle(t task) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
-	if err := p.push.RequestPosition(ctx, t.ID, t.DriverID); err != nil {
+
+	ctx, span := otel.Tracer("trip-service/positions").Start(ctx, "position_request",
+		trace.WithLinks(trace.Link{SpanContext: t.link}))
+	defer span.End()
+
+	p.m.WorkerActive(ctx, 1)
+	defer p.m.WorkerActive(ctx, -1)
+
+	start := time.Now()
+	err := p.push.RequestPosition(ctx, t.ID, t.DriverID)
+	result := resultOK
+	if err != nil {
+		result = resultError
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "push failed")
 		p.log.WarnContext(ctx, "position request failed", "trip_id", t.ID.String(), "error", err)
 	}
+	p.m.PositionRequest(ctx, result, time.Since(start))
 }
+
+const (
+	resultOK    = "ok"
+	resultError = "error"
+)

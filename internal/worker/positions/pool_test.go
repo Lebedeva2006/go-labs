@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Lebedeva2006/go-labs/internal/worker/positions"
 )
@@ -60,11 +61,11 @@ func TestPool_CancelledTripIsSkipped(t *testing.T) {
 	q := positions.NewQueue(10)
 	push := &stubPusher{}
 	kept, cancelled := trip(), trip()
-	q.Enqueue(kept)
-	q.Enqueue(cancelled)
+	q.Enqueue(kept, trace.SpanContext{})
+	q.Enqueue(cancelled, trace.SpanContext{})
 	q.Cancel(cancelled.ID)
 
-	p := positions.NewPool(q, push, 2, poolTimeout, discard())
+	p := positions.NewPool(q, push, 2, poolTimeout, discard(), noopMetrics{})
 	p.Start()
 	drain(t, q, p)
 
@@ -98,9 +99,9 @@ func TestPool_LimitsConcurrency(t *testing.T) {
 	}}
 
 	for i := 0; i < tasks; i++ {
-		q.Enqueue(trip())
+		q.Enqueue(trip(), trace.SpanContext{})
 	}
-	p := positions.NewPool(q, push, workers, poolTimeout, discard())
+	p := positions.NewPool(q, push, workers, poolTimeout, discard(), noopMetrics{})
 	p.Start()
 
 	deadline := time.After(testTimeout)
@@ -130,10 +131,10 @@ func TestPool_PushErrorDoesNotStopWorker(t *testing.T) {
 		}
 		return nil
 	}}
-	q.Enqueue(trip())
-	q.Enqueue(trip())
+	q.Enqueue(trip(), trace.SpanContext{})
+	q.Enqueue(trip(), trace.SpanContext{})
 
-	p := positions.NewPool(q, push, 1, poolTimeout, discard())
+	p := positions.NewPool(q, push, 1, poolTimeout, discard(), noopMetrics{})
 	p.Start()
 	drain(t, q, p)
 
@@ -144,7 +145,13 @@ func TestPool_PushErrorDoesNotStopWorker(t *testing.T) {
 
 func TestPool_StopsAfterClose(t *testing.T) {
 	q := positions.NewQueue(1)
-	p := positions.NewPool(q, &stubPusher{}, 4, poolTimeout, discard())
+	p := positions.NewPool(q, &stubPusher{}, 4, poolTimeout, discard(), noopMetrics{})
 	p.Start()
 	drain(t, q, p)
 }
+
+type noopMetrics struct{}
+
+func (noopMetrics) StaleCheck(context.Context, string)                     {}
+func (noopMetrics) PositionRequest(context.Context, string, time.Duration) {}
+func (noopMetrics) WorkerActive(context.Context, int64)                    {}

@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 
 	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
 )
@@ -16,20 +17,25 @@ const (
 	ResultDropped   Result = "dropped"
 )
 
+type task struct {
+	domain.StaleTrip
+	link trace.SpanContext
+}
+
 type Queue struct {
 	mu      sync.Mutex
 	pending map[uuid.UUID]struct{}
-	ch      chan domain.StaleTrip
+	ch      chan task
 }
 
 func NewQueue(size int) *Queue {
 	return &Queue{
 		pending: make(map[uuid.UUID]struct{}, size),
-		ch:      make(chan domain.StaleTrip, size),
+		ch:      make(chan task, size),
 	}
 }
 
-func (q *Queue) Enqueue(t domain.StaleTrip) Result {
+func (q *Queue) Enqueue(t domain.StaleTrip, link trace.SpanContext) Result {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -37,7 +43,7 @@ func (q *Queue) Enqueue(t domain.StaleTrip) Result {
 		return ResultDuplicate
 	}
 	select {
-	case q.ch <- t:
+	case q.ch <- task{StaleTrip: t, link: link}:
 		q.pending[t.ID] = struct{}{}
 		return ResultQueued
 	default:

@@ -64,7 +64,7 @@ func tick(t *testing.T, tk *fakeTicker) {
 func startScanner(t *testing.T, repo *fakeRepo, q *positions.Queue, tk *fakeTicker) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard())
+	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard(), noopMetrics{})
 	s.Start(ctx)
 	return func() {
 		cancel()
@@ -122,7 +122,7 @@ func TestScanner_StopsOnCancel(t *testing.T) {
 	q := positions.NewQueue(1)
 	tk := newFakeTicker()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard())
+	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard(), noopMetrics{})
 	s.Start(ctx)
 
 	cancel()
@@ -141,7 +141,7 @@ func TestScanner_RepoErrorKeepsRunning(t *testing.T) {
 	q := positions.NewQueue(1)
 	tk := newFakeTicker()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard())
+	s := positions.NewScanner(repo, q, tk, scanStaleAfter, discard(), noopMetrics{})
 	s.Start(ctx)
 
 	tick(t, tk)

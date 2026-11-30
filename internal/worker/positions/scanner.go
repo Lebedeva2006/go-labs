@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
 )
 
@@ -31,10 +33,11 @@ type Scanner struct {
 	staleAfter time.Duration
 	log        *slog.Logger
 	wg         sync.WaitGroup
+	m          metrics
 }
 
-func NewScanner(repo staleLister, q *Queue, t Ticker, staleAfter time.Duration, log *slog.Logger) *Scanner {
-	return &Scanner{repo: repo, queue: q, ticker: t, staleAfter: staleAfter, log: log}
+func NewScanner(repo staleLister, q *Queue, t Ticker, staleAfter time.Duration, log *slog.Logger, m metrics) *Scanner {
+	return &Scanner{repo: repo, queue: q, ticker: t, staleAfter: staleAfter, log: log, m: m}
 }
 
 func (s *Scanner) Start(ctx context.Context) {
@@ -58,15 +61,21 @@ func (s *Scanner) run(ctx context.Context) {
 }
 
 func (s *Scanner) scan(ctx context.Context) {
+	ctx, span := otel.Tracer("trip-service/positions").Start(ctx, "stale_check")
+	defer span.End()
+
 	trips, err := s.repo.ListStale(ctx, s.staleAfter)
 	if err != nil {
+		span.RecordError(err)
 		s.log.ErrorContext(ctx, "list stale trips failed", "error", err)
 		return
 	}
+	link := span.SpanContext()
 	for _, t := range trips {
-		res := s.queue.Enqueue(t)
+		res := s.queue.Enqueue(t, link)
 		if res == ResultDropped {
 			s.log.WarnContext(ctx, "position queue is full, trip dropped", "trip_id", t.ID.String())
 		}
+		s.m.StaleCheck(ctx, string(res))
 	}
 }
