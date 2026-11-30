@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Lebedeva2006/go-labs/internal/config"
+	"github.com/Lebedeva2006/go-labs/internal/gateway/push"
 	api "github.com/Lebedeva2006/go-labs/internal/generated"
 	"github.com/Lebedeva2006/go-labs/internal/http/middleware"
 	"github.com/Lebedeva2006/go-labs/internal/http/response"
@@ -32,13 +33,31 @@ import (
 type Container struct {
 	Handler http.Handler
 	Log     *slog.Logger
-	Close   func()
+
+	scanner  *positions.Scanner
+	queue    *positions.Queue
+	pool     *positions.Pool
+	shutdown func(ctx context.Context)
+}
+
+func (c *Container) Start(ctx context.Context) {
+	c.pool.Start()
+	c.scanner.Start(ctx)
+}
+
+func (c *Container) Shutdown(ctx context.Context) {
+	c.scanner.Stop()
+	c.queue.Close()
+	if err := c.pool.Wait(ctx); err != nil {
+		c.Log.Error("workers did not finish in time", "error", err)
+	}
+	c.shutdown(ctx)
 }
 
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	log := telemetry.NewLogger(cfg.LogLevel)
 
-	shutdown, err := telemetry.Setup(ctx)
+	shutdownTelemetry, err := telemetry.Setup(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -48,15 +67,23 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pool, err := postgres.NewPool(ctx, cfg)
+	pgPool, err := postgres.NewPool(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	tx := transaction.NewTxManager(pool)
-	trips := repository.NewTripRepository(pool, cfg.DatabaseQueryTimeout)
-	history := repository.NewTripStatusHistoryRepository(pool, cfg.DatabaseQueryTimeout)
+	tx := transaction.NewTxManager(pgPool)
+	trips := repository.NewTripRepository(pgPool, cfg.DatabaseQueryTimeout)
+	history := repository.NewTripStatusHistoryRepository(pgPool, cfg.DatabaseQueryTimeout)
+
 	queue := positions.NewQueue(cfg.PositionQueueSize)
+	pushClient := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	workers := positions.NewPool(queue, pushClient, cfg.PositionWorkers, cfg.PushRequestTimeout, log, metrics)
+	scanner := positions.NewScanner(trips, queue, positions.NewTicker(cfg.PositionCheckInterval), cfg.PositionStaleAfter, log, metrics)
+	if err := metrics.RegisterQueueSize(queue.Len); err != nil {
+		pgPool.Close()
+		return nil, err
+	}
 
 	srv := &server.Server{
 		Create:        createh.New(createuc.New(trips, history, tx, metrics, log), log),
@@ -64,7 +91,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		Finish:        finishh.New(finishuc.New(trips, history, tx, metrics, log), log),
 		AddPosition:   addpositionh.New(addpositionuc.New(trips, tx, metrics, queue), log),
 		ListPositions: listpositionsh.New(listpositionsuc.New(trips), log),
-		Pool:          postgres.PoolPinger{Pool: pool},
+		Pool:          postgres.PoolPinger{Pool: pgPool},
 		QueryTimeout:  cfg.DatabaseQueryTimeout,
 		Log:           log,
 	}
@@ -74,6 +101,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	mw, err := middleware.Metrics()
 	if err != nil {
+		pgPool.Close()
 		return nil, err
 	}
 
@@ -89,9 +117,12 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	return &Container{
 		Handler: handler,
 		Log:     log,
-		Close: func() {
-			pool.Close()
-			_ = shutdown(context.Background())
+		scanner: scanner,
+		queue:   queue,
+		pool:    workers,
+		shutdown: func(ctx context.Context) {
+			pgPool.Close()
+			_ = shutdownTelemetry(ctx)
 		},
 	}, nil
 }

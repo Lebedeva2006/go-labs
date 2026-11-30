@@ -34,6 +34,7 @@ type Scanner struct {
 	log        *slog.Logger
 	wg         sync.WaitGroup
 	m          metrics
+	cancel     context.CancelFunc
 }
 
 func NewScanner(repo staleLister, q *Queue, t Ticker, staleAfter time.Duration, log *slog.Logger, m metrics) *Scanner {
@@ -41,11 +42,17 @@ func NewScanner(repo staleLister, q *Queue, t Ticker, staleAfter time.Duration, 
 }
 
 func (s *Scanner) Start(ctx context.Context) {
+	ctx, s.cancel = context.WithCancel(ctx)
 	s.wg.Add(1)
 	go s.run(ctx)
 }
 
 func (s *Scanner) Wait() { s.wg.Wait() }
+
+func (s *Scanner) Stop() {
+	s.cancel()
+	s.wg.Wait()
+}
 
 func (s *Scanner) run(ctx context.Context) {
 	defer s.wg.Done()
