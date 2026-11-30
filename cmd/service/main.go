@@ -49,7 +49,7 @@ func main() {
 	sctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	if err := srv.Shutdown(sctx); err != nil { // шаг 1: HTTP
+	if err := srv.Shutdown(sctx); err != nil {
 		c.Log.Error("graceful shutdown failed", "error", err)
 		_ = srv.Close()
 	}
