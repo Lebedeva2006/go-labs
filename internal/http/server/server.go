@@ -24,12 +24,14 @@ type (
 )
 
 type Server struct {
-	Create       Handler
-	Get          IDHandler
-	Finish       IDHandler
-	Pool         PingPool
-	QueryTimeout time.Duration
-	Log          *slog.Logger
+	Create        Handler
+	Get           IDHandler
+	Finish        IDHandler
+	Pool          PingPool
+	QueryTimeout  time.Duration
+	Log           *slog.Logger
+	AddPosition   IDHandler
+	ListPositions IDHandler
 }
 
 func (s *Server) CreateTrip(w http.ResponseWriter, r *http.Request, _ api.CreateTripParams) {
@@ -58,4 +60,12 @@ func (s *Server) Ready(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+func (s *Server) CreateTripPosition(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	s.AddPosition.Handle(w, r, id)
+}
+
+func (s *Server) ListTripPositions(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	s.ListPositions.Handle(w, r, id)
 }

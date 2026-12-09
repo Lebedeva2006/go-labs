@@ -8,6 +8,11 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	fieldLatitude  = "latitude"
+	fieldLongitude = "longitude"
+)
+
 func TestTrip_Finish(t *testing.T) {
 	now := time.Now()
 
@@ -92,8 +97,8 @@ func TestTrip_Validate(t *testing.T) {
 		{"empty driver id", func(tr *Trip) { tr.DriverID = uuid.Nil }, "driver_id"},
 		{"negative price", func(tr *Trip) { tr.Price = -1 }, "price"},
 		{"zero price is allowed", func(tr *Trip) { tr.Price = 0 }, ""},
-		{"start latitude out of range", func(tr *Trip) { tr.StartPoint.Latitude = 100 }, "latitude"},
-		{"end longitude out of range", func(tr *Trip) { tr.EndPoint.Longitude = 200 }, "longitude"},
+		{"start latitude out of range", func(tr *Trip) { tr.StartPoint.Latitude = 100 }, fieldLatitude},
+		{"end longitude out of range", func(tr *Trip) { tr.EndPoint.Longitude = 200 }, fieldLongitude},
 	}
 
 	for _, tt := range tests {

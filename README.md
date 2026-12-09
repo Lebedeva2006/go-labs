@@ -38,6 +38,12 @@
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | адрес OTLP-коллектора, куда сервис отправляет трейсы и метрики |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | протокол экспорта в коллектор |
 | `OTEL_TRACES_SAMPLER` | стратегия сэмплирования трейсов |
+| `POSITION_CHECK_INTERVAL` | период тикера сканера устаревших поездок |
+| `POSITION_STALE_AFTER` | сколько без координат поездка считается устаревшей |
+| `POSITION_WORKERS` | число воркеров, опрашивающих устройства |
+| `POSITION_QUEUE_SIZE` | ёмкость очереди задач |
+| `PUSH_HTTP_URL` | адрес Push Service |
+| `PUSH_REQUEST_TIMEOUT` | таймаут одного запроса в Push Service |
 
 ## Команды
 
@@ -82,6 +88,49 @@ CREATE UNIQUE INDEX trips_driver_active_uidx
 
 `UPDATE trips SET status = 'completed', ... WHERE id = ? AND status = 'active'` — обновление срабатывает только если поездка ещё активна. Если строка не была обновлена (`RowsAffected() == 0`), выполняется дополнительное чтение, чтобы различить два случая: поездки нет вообще (`404 trip_not_found`) или она уже завершена (`409 trip_completed`).
 
+## Опрос устаревших поездок
+
+Пока поездка активна, устройство водителя шлёт координаты. Если по поездке давно нет координат, сервис сам просит устройство прислать её через Push Service.
+
+### Схема
+
+```
+тикер (POSITION_CHECK_INTERVAL)
+   │
+сканер ── ListStale (один SQL) ──> очередь (канал, POSITION_QUEUE_SIZE)
+                                      │   + pending: «сейчас в очереди»
+                                      |
+                        воркеры (POSITION_WORKERS) ──> Push Service (REQUEST_POSITION)
+                                      ^
+хендлер координаты ── Cancel(trip_id) ┘  (убирает поездку из pending)
+```
+
+- **Сканер:** одна горутина с тикером. На каждом тике берёт из БД активные поездки, у которых с последней координаты (или с `started_at`) прошло больше `POSITION_STALE_AFTER`. Условие по времени считается в SQL, самые давно молчащие идут первыми. Обход идёт в той же горутине, поэтому тики не накладываются.
+- **Очередь:** буферизованный канал плюс `pending` под мьютексом. Проверка `pending` и вставка в канал выполняются в одной критической секции, поэтому одна поездка не может оказаться в очереди дважды.
+- **Отмена:** когда приходит координата, хендлер убирает поездку из `pending`. Воркер, достав задачу, видит, что её нет в `pending`, и в Push Service не идёт.
+- **Воркеры:** фиксированное число, запускаются при старте. Горутина на поездку не создаётся. Каждая задача с таймаутом `PUSH_REQUEST_TIMEOUT`, ошибка Push Service логируется и не останавливает воркер.
+- **Повторный пуш:** отметку об отправке не храним, поэтому, если устройство не ответило, поездка попадёт в выборку на следующем тике. Период тикера и есть пауза между пушами.
+
+### Что будет при исчерпании очереди
+
+Постановка не блокируется. Если очередь заполнена, поездка не ставится, растёт `tripgo.stale_checks{result="dropped"}` и пишется лог `Warn`. Поездка не теряется: она всё ещё без координат и попадёт в выборку на следующем тике. Сканер при этом продолжает работать, HTTP-ручки отвечают как обычно.
+
+### Остановка
+
+1. HTTP-сервер перестаёт принимать запросы и дожидается текущих.
+2. Сканер останавливается, новых задач нет.
+3. Очередь закрывается, воркеры дорабатывают остаток в пределах `SHUTDOWN_TIMEOUT`.
+4. Закрываются пул БД и телеметрия.
+
+### Индекс
+
+`trips_active_last_activity_idx`: частичный (`WHERE status = 'active'`) по выражению `COALESCE(last_position_at, started_at)`. Запрос использует то же выражение, поэтому планировщик берёт Index Scan без отдельной сортировки.
+
+### Метрики
+
+`tripgo.stale_checks{result}`, `tripgo.position_requests{result}`, `tripgo.position_requests.duration`, `tripgo.position_requests.queue.size`, `tripgo.position_requests.workers.active`, `tripgo.positions.saved`.
+
+
 ## Архитектура
 
 ### Слои и зависимости
@@ -93,6 +142,8 @@ CREATE UNIQUE INDEX trips_driver_active_uidx
 | Транспорт | `internal/http/trip/{create,get,finish}`, `server`, `response`, `middleware` | разбор запроса, вызов usecase, формирование ответа |
 | Маппинг ошибок | `internal/http/domainerror` | единственное место, где доменная ошибка превращается в `Problem` |
 | Репозиторий | `internal/repository/trip` | SQL через squirrel, реализует интерфейсы usecase |
+| Фоновые компоненты | `internal/worker/positions` | сканер по тикеру, ограниченная очередь с дедупликацией, пул воркеров |
+| Гейтвей | `internal/gateway/push` | HTTP-клиент Push Service за интерфейсом pusher |
 | Инфраструктура | `internal/infra/postgres`, `postgres/transaction`, `telemetry` | пул pgx, менеджер транзакций, OpenTelemetry и slog |
 | Сборка | `internal/container` | единственное место, где создаются пул и репозитории |
 
@@ -108,6 +159,11 @@ internal/http/*  ──>  internal/usecase/*  ──>  internal/domain/trip
                               ^
 internal/repository/trip ─────|  (реализует интерфейсы usecase)
 internal/infra/postgres, transaction, telemetry
+
+internal/worker/positions ──> internal/domain/trip
+      │  (staleLister, pusher — интерфейсы в пакете-потребителе)
+      |── repository/trip (ListStale)
+      |── internal/gateway/push  ──> Push Service (HTTP)
 ```
 ### Интерфейсы
 
