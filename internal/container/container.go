@@ -28,6 +28,14 @@ import (
 	getuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/get"
 	listpositionsuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/listpositions"
 	"github.com/Lebedeva2006/go-labs/internal/worker/positions"
+
+	grpcserver "github.com/Lebedeva2006/go-labs/internal/grpc/server"
+	grpctrip "github.com/Lebedeva2006/go-labs/internal/grpc/trip"
+	grpcaddpositionh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/addposition"
+	grpccreateh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/create"
+	grpcfinishh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/finish"
+	grpcgeth "github.com/Lebedeva2006/go-labs/internal/grpc/trip/get"
+	grpclistpositionsh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/listpositions"
 )
 
 type Container struct {
@@ -38,6 +46,7 @@ type Container struct {
 	queue    *positions.Queue
 	pool     *positions.Pool
 	shutdown func(ctx context.Context)
+	GRPC *grpcserver.Server
 }
 
 func (c *Container) Start(ctx context.Context) {
@@ -85,12 +94,19 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	createUC := createuc.New(trips, history, tx, metrics, log)
+	getUC := getuc.New(trips)
+	finishUC := finishuc.New(trips, history, tx, metrics, log)
+	addPositionUC := addpositionuc.New(trips, tx, metrics, queue)
+	listPositionsUC := listpositionsuc.New(trips)
+
+
 	srv := &server.Server{
-		Create:        createh.New(createuc.New(trips, history, tx, metrics, log), log),
-		Get:           geth.New(getuc.New(trips), log),
-		Finish:        finishh.New(finishuc.New(trips, history, tx, metrics, log), log),
-		AddPosition:   addpositionh.New(addpositionuc.New(trips, tx, metrics, queue), log),
-		ListPositions: listpositionsh.New(listpositionsuc.New(trips), log),
+		Create:        createh.New(createUC, log),
+		Get:           geth.New(getUC, log),
+		Finish:        finishh.New(finishUC, log),
+		AddPosition:   addpositionh.New(addPositionUC, log),
+		ListPositions: listpositionsh.New(listPositionsUC, log),
 		Pool:          postgres.PoolPinger{Pool: pgPool},
 		QueryTimeout:  cfg.DatabaseQueryTimeout,
 		Log:           log,
@@ -114,12 +130,26 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		},
 	})
 
+	grpcSrv, err := grpcserver.New(log, grpctrip.New(
+		grpccreateh.New(createUC, log),
+		grpcgeth.New(getUC, log),
+		grpcfinishh.New(finishUC, log),
+		grpcaddpositionh.New(addPositionUC, log),
+		grpclistpositionsh.New(listPositionsUC, log),
+	))
+	if err != nil {
+		pgPool.Close()
+		_ = shutdownTelemetry(ctx)
+		return nil, err
+	}
+
 	return &Container{
 		Handler: handler,
 		Log:     log,
 		scanner: scanner,
 		queue:   queue,
 		pool:    workers,
+		GRPC: grpcSrv,
 		shutdown: func(ctx context.Context) {
 			pgPool.Close()
 			_ = shutdownTelemetry(ctx)
