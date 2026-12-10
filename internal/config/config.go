@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+const (
+	PushTransportGRPC = "grpc"
+	PushTransportHTTP = "http"
+)
+
 type Config struct {
 	HTTPAddr        string
 	DatabaseURL     string
@@ -27,14 +32,17 @@ type Config struct {
 	PushHTTPURL           string
 	PushRequestTimeout    time.Duration
 
-	GRPCAddr    string
-	PushGRPCAddr string
+	PushTransport string
+	PushGRPCAddr  string
+
+	GRPCAddr string
 
 	BrokerBrokers        []string
 	TripEventsTopic      string
 	TripCommandsTopic    string
 	TripCommandsDLQTopic string
 	ConsumerGroup        string
+	ConsumerConcurrency  int
 }
 
 func Load() (Config, error) {
@@ -102,7 +110,20 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.PushHTTPURL, err = requireString("PUSH_HTTP_URL")
+	cfg.PushTransport = optionalString("PUSH_TRANSPORT", PushTransportGRPC)
+	switch cfg.PushTransport {
+	case PushTransportGRPC:
+		cfg.PushGRPCAddr, err = requireString("PUSH_GRPC_ADDR")
+	case PushTransportHTTP:
+		cfg.PushHTTPURL, err = requireString("PUSH_HTTP_URL")
+	default:
+		err = fmt.Errorf("config: PUSH_TRANSPORT must be %q or %q, got %q", PushTransportGRPC, PushTransportHTTP, cfg.PushTransport)
+	}
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.GRPCAddr, err = requireString("GRPC_ADDR")
 	if err != nil {
 		return Config{}, err
 	}
@@ -214,4 +235,11 @@ func requireStringList(key string) ([]string, error) {
 		return nil, fmt.Errorf("config: env var %s must contain at least one value", key)
 	}
 	return out, nil
+}
+
+func optionalString(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
 }
