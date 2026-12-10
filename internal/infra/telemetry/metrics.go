@@ -2,8 +2,8 @@ package telemetry
 
 import (
 	"context"
-	"time"
 	"sync/atomic"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -20,8 +20,8 @@ type Metrics struct {
 	positionRequests metric.Int64Counter
 	requestDuration  metric.Float64Histogram
 	workersActive    metric.Int64UpDownCounter
-	eventsPublished metric.Int64Counter
-	publishDuration metric.Float64Histogram
+	eventsPublished  metric.Int64Counter
+	publishDuration  metric.Float64Histogram
 	commandsConsumed metric.Int64Counter
 	lastLag          atomic.Int64
 }

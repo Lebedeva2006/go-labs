@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
-	"sync"
-	"net"
 
 	"github.com/Lebedeva2006/go-labs/internal/config"
 	"github.com/Lebedeva2006/go-labs/internal/container"
@@ -31,7 +31,8 @@ func main() {
 
 	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
-		log.Fatalf("listen grpc: %v", err)
+		c.Log.Error("failed to listen on grpc addr", "addr", cfg.GRPCAddr, "error", err)
+		return
 	}
 
 	srv := &http.Server{
@@ -46,7 +47,7 @@ func main() {
 			errs <- err
 		}
 	}()
-	
+
 	go func() {
 		c.Log.Info("starting grpc server", "addr", cfg.GRPCAddr)
 		if err := c.GRPC.Serve(grpcLis); err != nil {

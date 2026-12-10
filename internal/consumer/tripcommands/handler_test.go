@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
-	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
 	"github.com/Lebedeva2006/go-labs/internal/consumer/tripcommands"
+	domain "github.com/Lebedeva2006/go-labs/internal/domain/trip"
 	"github.com/Lebedeva2006/go-labs/internal/infra/kafka"
 	"github.com/Lebedeva2006/go-labs/internal/model"
 	"github.com/Lebedeva2006/go-labs/internal/usecase/trip/createfromcommand"
@@ -73,7 +73,9 @@ func (f *fakeDLQ) Publish(_ context.Context, topic string, key []byte, headers [
 
 type fakeMetrics struct{ results []string }
 
-func (f *fakeMetrics) CommandConsumed(_ context.Context, result string) { f.results = append(f.results, result) }
+func (f *fakeMetrics) CommandConsumed(_ context.Context, result string) {
+	f.results = append(f.results, result)
+}
 
 func newHandler(uc *fakeProcessor, dlq *fakeDLQ, m *fakeMetrics) *tripcommands.Handler {
 	return tripcommands.New(uc, dlq, "trip.commands.v1.dlq", m, slog.New(slog.NewTextHandler(io.Discard, nil)))

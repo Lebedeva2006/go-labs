@@ -27,7 +27,7 @@ func (f *fakeCreator) Execute(_ context.Context, in model.CreateTripInput) (doma
 
 type fakeInbox struct {
 	seen        map[uuid.UUID]bool
-	insertTaken bool 
+	insertTaken bool
 }
 
 func (f *fakeInbox) Exists(_ context.Context, id uuid.UUID) (bool, error) { return f.seen[id], nil }

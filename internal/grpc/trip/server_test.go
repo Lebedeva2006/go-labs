@@ -57,7 +57,6 @@ type fakeList struct {
 
 func (f fakeList) Execute(context.Context, uuid.UUID) ([]domain.Position, error) { return f.ps, f.err }
 
-
 type stubs struct {
 	trip domain.Trip
 	pos  domain.Position
@@ -133,7 +132,6 @@ func requireCode(t *testing.T, err error, want codes.Code) {
 	}
 }
 
-
 func TestCreateTrip(t *testing.T) {
 	tr := sampleTrip()
 	got, err := newServer(stubs{trip: tr}).CreateTrip(context.Background(), validCreateRequest())
@@ -169,7 +167,6 @@ func TestCreateTrip_BadRequest(t *testing.T) {
 	}
 }
 
-
 func TestGetTrip(t *testing.T) {
 	tr := sampleTrip()
 	got, err := newServer(stubs{trip: tr}).GetTrip(context.Background(), &tripv1.GetTripRequest{TripId: tr.ID.String()})
@@ -194,7 +191,6 @@ func TestGetTrip_Errors(t *testing.T) {
 	})
 }
 
-
 func TestFinishTrip(t *testing.T) {
 	tr := sampleTrip()
 	got, err := newServer(stubs{trip: tr}).FinishTrip(context.Background(), &tripv1.FinishTripRequest{TripId: tr.ID.String()})
@@ -218,7 +214,6 @@ func TestFinishTrip_Errors(t *testing.T) {
 		requireCode(t, err, codes.InvalidArgument)
 	})
 }
-
 
 func TestAddPosition(t *testing.T) {
 	id := uuid.New()
@@ -261,7 +256,6 @@ func TestAddPosition_BadRequest(t *testing.T) {
 		})
 	}
 }
-
 
 func TestListPositions(t *testing.T) {
 	id := uuid.New()

@@ -55,6 +55,9 @@ func ToProtoCoordinates(c domain.Coordinates) *tripv1.Coordinates {
 	return &tripv1.Coordinates{Latitude: c.Latitude, Longitude: c.Longitude}
 }
 
+// which is required for validating required fields in gRPC handlers.
+//
+//nolint:unparam // bool distinguishes "coordinates not provided" from "zero coordinates",
 func ToDomainCoordinates(c *tripv1.Coordinates) (domain.Coordinates, bool) {
 	if c == nil {
 		return domain.Coordinates{}, false

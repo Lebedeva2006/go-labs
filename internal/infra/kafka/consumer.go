@@ -35,8 +35,8 @@ type ConsumerConfig struct {
 }
 
 type topicPartition struct {
-	topic     string
-	partition int32
+	topic     string //nolint:unused // используется как ключ в map[topicPartition]
+	partition int32  //nolint:unused // используется как ключ в map[topicPartition]
 }
 
 type Consumer struct {

@@ -14,7 +14,7 @@ var errDuplicate = errors.New("duplicate command")
 
 type Result struct {
 	Trip      domain.Trip
-	Duplicate bool 
+	Duplicate bool
 }
 
 type Usecase struct {

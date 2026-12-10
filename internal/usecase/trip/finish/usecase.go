@@ -11,11 +11,11 @@ import (
 )
 
 type Usecase struct {
-	trips   tripRepository
-	history historyRepository
-	tx      txManager
-	m       metrics
-	log     *slog.Logger
+	trips     tripRepository
+	history   historyRepository
+	tx        txManager
+	m         metrics
+	log       *slog.Logger
 	publisher eventPublisher
 }
 

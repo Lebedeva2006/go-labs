@@ -2,17 +2,25 @@ package container
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
-	"fmt"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/Lebedeva2006/go-labs/internal/config"
+	"github.com/Lebedeva2006/go-labs/internal/consumer/tripcommands"
 	"github.com/Lebedeva2006/go-labs/internal/gateway/push"
 	"github.com/Lebedeva2006/go-labs/internal/gateway/tripevents"
 	api "github.com/Lebedeva2006/go-labs/internal/generated"
+	grpcserver "github.com/Lebedeva2006/go-labs/internal/grpc/server"
+	grpctrip "github.com/Lebedeva2006/go-labs/internal/grpc/trip"
+	grpcaddpositionh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/addposition"
+	grpccreateh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/create"
+	grpcfinishh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/finish"
+	grpcgeth "github.com/Lebedeva2006/go-labs/internal/grpc/trip/get"
+	grpclistpositionsh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/listpositions"
 	"github.com/Lebedeva2006/go-labs/internal/http/middleware"
 	"github.com/Lebedeva2006/go-labs/internal/http/response"
 	"github.com/Lebedeva2006/go-labs/internal/http/server"
@@ -21,38 +29,29 @@ import (
 	finishh "github.com/Lebedeva2006/go-labs/internal/http/trip/finish"
 	geth "github.com/Lebedeva2006/go-labs/internal/http/trip/get"
 	listpositionsh "github.com/Lebedeva2006/go-labs/internal/http/trip/listpositions"
+	"github.com/Lebedeva2006/go-labs/internal/infra/kafka"
 	"github.com/Lebedeva2006/go-labs/internal/infra/postgres"
 	"github.com/Lebedeva2006/go-labs/internal/infra/postgres/transaction"
-	"github.com/Lebedeva2006/go-labs/internal/infra/kafka"
 	"github.com/Lebedeva2006/go-labs/internal/infra/telemetry"
 	repository "github.com/Lebedeva2006/go-labs/internal/repository/trip"
 	addpositionuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/addposition"
 	createuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/create"
+	createfromcommanduc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/createfromcommand"
 	finishuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/finish"
 	getuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/get"
 	listpositionsuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/listpositions"
 	"github.com/Lebedeva2006/go-labs/internal/worker/positions"
-
-	grpcserver "github.com/Lebedeva2006/go-labs/internal/grpc/server"
-	grpctrip "github.com/Lebedeva2006/go-labs/internal/grpc/trip"
-	grpcaddpositionh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/addposition"
-	grpccreateh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/create"
-	grpcfinishh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/finish"
-	grpcgeth "github.com/Lebedeva2006/go-labs/internal/grpc/trip/get"
-	grpclistpositionsh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/listpositions"
-	"github.com/Lebedeva2006/go-labs/internal/consumer/tripcommands"
-	createfromcommanduc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/createfromcommand"
 )
 
 type Container struct {
 	Handler http.Handler
 	Log     *slog.Logger
 
-	scanner  *positions.Scanner
-	queue    *positions.Queue
-	pool     *positions.Pool
-	shutdown func(ctx context.Context)
-	GRPC *grpcserver.Server
+	scanner      *positions.Scanner
+	queue        *positions.Queue
+	pool         *positions.Pool
+	shutdown     func(ctx context.Context)
+	GRPC         *grpcserver.Server
 	consumer     *kafka.Consumer
 	consumerDone chan struct{}
 }
@@ -161,7 +160,6 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		return nil, err
 	}
 
-
 	srv := &server.Server{
 		Create:        createh.New(createUC, log),
 		Get:           geth.New(getUC, log),
@@ -209,13 +207,13 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	}
 
 	return &Container{
-		Handler: handler,
-		Log:     log,
-		scanner: scanner,
-		queue:   queue,
-		pool:    workers,
-		GRPC: grpcSrv,
-		consumer: consumer, 
+		Handler:      handler,
+		Log:          log,
+		scanner:      scanner,
+		queue:        queue,
+		pool:         workers,
+		GRPC:         grpcSrv,
+		consumer:     consumer,
 		consumerDone: make(chan struct{}),
 		shutdown: func(ctx context.Context) {
 			consumer.Close()

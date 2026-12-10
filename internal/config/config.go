@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"time"
 	"strings"
+	"time"
 )
 
 const (
@@ -45,6 +45,7 @@ type Config struct {
 	ConsumerConcurrency  int
 }
 
+//nolint:gocyclo // конфиг читается один раз при старте, дробление на 10 функций усложнит чтение
 func Load() (Config, error) {
 	var cfg Config
 	var err error
@@ -131,7 +132,7 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-		cfg.GRPCAddr, err = requireString("GRPC_ADDR")
+	cfg.GRPCAddr, err = requireString("GRPC_ADDR")
 	if err != nil {
 		return Config{}, err
 	}

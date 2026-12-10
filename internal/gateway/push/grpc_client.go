@@ -21,7 +21,6 @@ type GRPCClient struct {
 	timeout time.Duration
 }
 
-
 func NewGRPC(addr string, timeout time.Duration, log *slog.Logger) (*GRPCClient, error) {
 	unary, err := interceptor.UnaryClient(log)
 	if err != nil {
