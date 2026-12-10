@@ -40,6 +40,8 @@ import (
 	grpcfinishh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/finish"
 	grpcgeth "github.com/Lebedeva2006/go-labs/internal/grpc/trip/get"
 	grpclistpositionsh "github.com/Lebedeva2006/go-labs/internal/grpc/trip/listpositions"
+	"github.com/Lebedeva2006/go-labs/internal/consumer/tripcommands"
+	createfromcommanduc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/createfromcommand"
 )
 
 type Container struct {
@@ -51,6 +53,8 @@ type Container struct {
 	pool     *positions.Pool
 	shutdown func(ctx context.Context)
 	GRPC *grpcserver.Server
+	consumer     *kafka.Consumer
+	consumerDone chan struct{}
 }
 
 type positionRequester interface {
@@ -60,6 +64,10 @@ type positionRequester interface {
 func (c *Container) Start(ctx context.Context) {
 	c.pool.Start()
 	c.scanner.Start(ctx)
+	go func() {
+		defer close(c.consumerDone)
+		c.consumer.Run(ctx)
+	}()
 }
 
 func (c *Container) Shutdown(ctx context.Context) {
@@ -67,6 +75,11 @@ func (c *Container) Shutdown(ctx context.Context) {
 	c.queue.Close()
 	if err := c.pool.Wait(ctx); err != nil {
 		c.Log.Error("workers did not finish in time", "error", err)
+	}
+	select {
+	case <-c.consumerDone:
+	case <-ctx.Done():
+		c.Log.Error("consumer did not stop in time")
 	}
 	c.shutdown(ctx)
 }
@@ -123,6 +136,31 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	addPositionUC := addpositionuc.New(trips, tx, metrics, queue)
 	listPositionsUC := listpositionsuc.New(trips)
 
+	inbox := repository.NewProcessedCommandsRepository(pgPool, cfg.DatabaseQueryTimeout)
+	commandUC := createfromcommanduc.New(createUC, inbox, tx)
+	commands := tripcommands.New(commandUC, producer, cfg.TripCommandsDLQTopic, metrics, log)
+	consumer, err := kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers:     cfg.BrokerBrokers,
+		Group:       cfg.ConsumerGroup,
+		Topic:       cfg.TripCommandsTopic,
+		Concurrency: cfg.ConsumerConcurrency,
+	}, commands.Handle, log)
+	if err != nil {
+		producer.Close(ctx)
+		closePusher()
+		pgPool.Close()
+		_ = shutdownTelemetry(ctx)
+		return nil, err
+	}
+	if err := metrics.RegisterConsumerLag(consumer.Lag); err != nil {
+		consumer.Close()
+		producer.Close(ctx)
+		closePusher()
+		pgPool.Close()
+		_ = shutdownTelemetry(ctx)
+		return nil, err
+	}
+
 
 	srv := &server.Server{
 		Create:        createh.New(createUC, log),
@@ -177,7 +215,10 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		queue:   queue,
 		pool:    workers,
 		GRPC: grpcSrv,
+		consumer: consumer, 
+		consumerDone: make(chan struct{}),
 		shutdown: func(ctx context.Context) {
+			consumer.Close()
 			producer.Close(ctx)
 			closePusher()
 			pgPool.Close()

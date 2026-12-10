@@ -182,6 +182,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.ConsumerConcurrency, err = optionalInt("CONSUMER_CONCURRENCY", 4)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.ConsumerConcurrency < 1 {
+		return Config{}, fmt.Errorf("config: CONSUMER_CONCURRENCY must be >= 1")
+	}
+
 	return cfg, nil
 }
 
