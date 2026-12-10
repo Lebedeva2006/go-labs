@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"fmt"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/Lebedeva2006/go-labs/internal/config"
 	"github.com/Lebedeva2006/go-labs/internal/gateway/push"
@@ -49,6 +51,10 @@ type Container struct {
 	GRPC *grpcserver.Server
 }
 
+type positionRequester interface {
+	RequestPosition(ctx context.Context, tripID, driverID uuid.UUID) error
+}
+
 func (c *Container) Start(ctx context.Context) {
 	c.pool.Start()
 	c.scanner.Start(ctx)
@@ -86,10 +92,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	history := repository.NewTripStatusHistoryRepository(pgPool, cfg.DatabaseQueryTimeout)
 
 	queue := positions.NewQueue(cfg.PositionQueueSize)
-	pushClient := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
-	workers := positions.NewPool(queue, pushClient, cfg.PositionWorkers, cfg.PushRequestTimeout, log, metrics)
+	pusher, closePusher, err := newPusher(cfg, log)
+	if err != nil {
+		closePusher()
+		pgPool.Close()
+		_ = shutdownTelemetry(ctx)
+		return nil, err
+	}
+	workers := positions.NewPool(queue, pusher, cfg.PositionWorkers, cfg.PushRequestTimeout, log, metrics)
 	scanner := positions.NewScanner(trips, queue, positions.NewTicker(cfg.PositionCheckInterval), cfg.PositionStaleAfter, log, metrics)
 	if err := metrics.RegisterQueueSize(queue.Len); err != nil {
+		closePusher()
 		pgPool.Close()
 		return nil, err
 	}
@@ -117,6 +130,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 
 	mw, err := middleware.Metrics()
 	if err != nil {
+		closePusher()
 		pgPool.Close()
 		return nil, err
 	}
@@ -138,6 +152,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		grpclistpositionsh.New(listPositionsUC, log),
 	))
 	if err != nil {
+		closePusher()
 		pgPool.Close()
 		_ = shutdownTelemetry(ctx)
 		return nil, err
@@ -151,8 +166,24 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		pool:    workers,
 		GRPC: grpcSrv,
 		shutdown: func(ctx context.Context) {
+			closePusher()
 			pgPool.Close()
 			_ = shutdownTelemetry(ctx)
 		},
 	}, nil
+}
+
+func newPusher(cfg config.Config, log *slog.Logger) (positionRequester, func(), error) {
+	switch cfg.PushTransport {
+	case config.PushTransportHTTP:
+		return push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout), func() {}, nil
+	case config.PushTransportGRPC:
+		client, err := push.NewGRPC(cfg.PushGRPCAddr, cfg.PushRequestTimeout, log)
+		if err != nil {
+			return nil, nil, err
+		}
+		return client, func() { _ = client.Close() }, nil
+	default:
+		return nil, nil, fmt.Errorf("container: unknown push transport %q", cfg.PushTransport)
+	}
 }
