@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"time"
+	"strings"
 )
 
 type Config struct {
@@ -25,6 +26,15 @@ type Config struct {
 	PositionQueueSize     int
 	PushHTTPURL           string
 	PushRequestTimeout    time.Duration
+
+	GRPCAddr    string
+	PushGRPCAddr string
+
+	BrokerBrokers        []string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
 }
 
 func Load() (Config, error) {
@@ -100,6 +110,35 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+		cfg.GRPCAddr, err = requireString("GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PushGRPCAddr, err = requireString("PUSH_GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.BrokerBrokers, err = requireStringList("BROKER_BROKERS")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripEventsTopic, err = requireString("TRIP_EVENTS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsTopic, err = requireString("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsDLQTopic, err = requireString("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConsumerGroup, err = requireString("CONSUMER_GROUP")
+	if err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
 }
@@ -158,4 +197,21 @@ func optionalDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("config: env var %s must be a valid duration (e.g. \"5s\"): %w", key, err)
 	}
 	return value, nil
+}
+
+func requireStringList(key string) ([]string, error) {
+	raw, err := requireString(key)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("config: env var %s must contain at least one value", key)
+	}
+	return out, nil
 }
