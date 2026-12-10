@@ -11,6 +11,7 @@ import (
 
 	"github.com/Lebedeva2006/go-labs/internal/config"
 	"github.com/Lebedeva2006/go-labs/internal/gateway/push"
+	"github.com/Lebedeva2006/go-labs/internal/gateway/tripevents"
 	api "github.com/Lebedeva2006/go-labs/internal/generated"
 	"github.com/Lebedeva2006/go-labs/internal/http/middleware"
 	"github.com/Lebedeva2006/go-labs/internal/http/response"
@@ -22,6 +23,7 @@ import (
 	listpositionsh "github.com/Lebedeva2006/go-labs/internal/http/trip/listpositions"
 	"github.com/Lebedeva2006/go-labs/internal/infra/postgres"
 	"github.com/Lebedeva2006/go-labs/internal/infra/postgres/transaction"
+	"github.com/Lebedeva2006/go-labs/internal/infra/kafka"
 	"github.com/Lebedeva2006/go-labs/internal/infra/telemetry"
 	repository "github.com/Lebedeva2006/go-labs/internal/repository/trip"
 	addpositionuc "github.com/Lebedeva2006/go-labs/internal/usecase/trip/addposition"
@@ -91,10 +93,17 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	trips := repository.NewTripRepository(pgPool, cfg.DatabaseQueryTimeout)
 	history := repository.NewTripStatusHistoryRepository(pgPool, cfg.DatabaseQueryTimeout)
 
+	producer, err := kafka.NewProducer(cfg.BrokerBrokers, metrics)
+	if err != nil {
+		pgPool.Close()
+		_ = shutdownTelemetry(ctx)
+		return nil, err
+	}
+	events := tripevents.New(producer, cfg.TripEventsTopic, metrics)
 	queue := positions.NewQueue(cfg.PositionQueueSize)
 	pusher, closePusher, err := newPusher(cfg, log)
 	if err != nil {
-		closePusher()
+		producer.Close(ctx)
 		pgPool.Close()
 		_ = shutdownTelemetry(ctx)
 		return nil, err
@@ -103,13 +112,14 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	scanner := positions.NewScanner(trips, queue, positions.NewTicker(cfg.PositionCheckInterval), cfg.PositionStaleAfter, log, metrics)
 	if err := metrics.RegisterQueueSize(queue.Len); err != nil {
 		closePusher()
+		producer.Close(ctx)
 		pgPool.Close()
 		return nil, err
 	}
 
 	createUC := createuc.New(trips, history, tx, metrics, log)
 	getUC := getuc.New(trips)
-	finishUC := finishuc.New(trips, history, tx, metrics, log)
+	finishUC := finishuc.New(trips, history, tx, metrics, log, finishuc.WithPublisher(events))
 	addPositionUC := addpositionuc.New(trips, tx, metrics, queue)
 	listPositionsUC := listpositionsuc.New(trips)
 
@@ -131,6 +141,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	mw, err := middleware.Metrics()
 	if err != nil {
 		closePusher()
+		producer.Close(ctx)
 		pgPool.Close()
 		return nil, err
 	}
@@ -153,6 +164,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	))
 	if err != nil {
 		closePusher()
+		producer.Close(ctx)
 		pgPool.Close()
 		_ = shutdownTelemetry(ctx)
 		return nil, err
@@ -166,6 +178,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		pool:    workers,
 		GRPC: grpcSrv,
 		shutdown: func(ctx context.Context) {
+			producer.Close(ctx)
 			closePusher()
 			pgPool.Close()
 			_ = shutdownTelemetry(ctx)

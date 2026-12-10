@@ -22,4 +22,7 @@ type (
 	metrics interface {
 		TripCompleted(ctx context.Context)
 	}
+	eventPublisher interface {
+		PublishTripCompleted(ctx context.Context, trip domain.Trip) error
+	}
 )

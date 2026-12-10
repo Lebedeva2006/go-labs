@@ -161,6 +161,27 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.BrokerBrokers, err = requireStringList("BROKER_BROKERS")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripEventsTopic, err = requireString("TRIP_EVENTS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsTopic, err = requireString("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsDLQTopic, err = requireString("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConsumerGroup, err = requireString("CONSUMER_GROUP")
+	if err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
 }
 

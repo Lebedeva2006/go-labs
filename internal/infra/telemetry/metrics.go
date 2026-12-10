@@ -19,6 +19,8 @@ type Metrics struct {
 	positionRequests metric.Int64Counter
 	requestDuration  metric.Float64Histogram
 	workersActive    metric.Int64UpDownCounter
+	eventsPublished metric.Int64Counter
+	publishDuration metric.Float64Histogram
 }
 
 func NewMetrics() (*Metrics, error) {
@@ -53,7 +55,17 @@ func NewMetrics() (*Metrics, error) {
 		return nil, err
 	}
 
-	return &Metrics{created: c, completed: d, positionsSaved: p, staleChecks: sc, positionRequests: pr, requestDuration: rd, workersActive: wa}, nil
+	ep, err := m.Int64Counter("tripgo.events.published",
+		metric.WithDescription("Published events; result=error means the event is lost"))
+	if err != nil {
+		return nil, err
+	}
+	pd, err := m.Float64Histogram("messaging.publish.duration", metric.WithUnit("s"))
+	if err != nil {
+		return nil, err
+	}
+
+	return &Metrics{created: c, completed: d, positionsSaved: p, staleChecks: sc, positionRequests: pr, requestDuration: rd, workersActive: wa, eventsPublished: ep, publishDuration: pd}, nil
 }
 
 func (m *Metrics) TripCreated(ctx context.Context) {
@@ -89,4 +101,17 @@ func (m *Metrics) RegisterQueueSize(size func() int) error {
 		}),
 	)
 	return err
+}
+
+func (m *Metrics) EventPublished(ctx context.Context, eventType, result string) {
+	m.eventsPublished.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("event_type", eventType),
+		attribute.String(attrResult, result),
+	))
+}
+
+func (m *Metrics) PublishDuration(ctx context.Context, topic string, d time.Duration) {
+	m.publishDuration.Record(ctx, d.Seconds(), metric.WithAttributes(
+		attribute.String("messaging.destination.name", topic),
+	))
 }
