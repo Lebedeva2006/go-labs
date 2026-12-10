@@ -4,7 +4,13 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
+)
+
+const (
+	PushTransportGRPC = "grpc"
+	PushTransportHTTP = "http"
 )
 
 type Config struct {
@@ -25,8 +31,21 @@ type Config struct {
 	PositionQueueSize     int
 	PushHTTPURL           string
 	PushRequestTimeout    time.Duration
+
+	PushTransport string
+	PushGRPCAddr  string
+
+	GRPCAddr string
+
+	BrokerBrokers        []string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
+	ConsumerConcurrency  int
 }
 
+//nolint:gocyclo // конфиг читается один раз при старте, дробление на 10 функций усложнит чтение
 func Load() (Config, error) {
 	var cfg Config
 	var err error
@@ -92,13 +111,84 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.PushHTTPURL, err = requireString("PUSH_HTTP_URL")
+	cfg.PushTransport = optionalString("PUSH_TRANSPORT", PushTransportGRPC)
+	switch cfg.PushTransport {
+	case PushTransportGRPC:
+		cfg.PushGRPCAddr, err = requireString("PUSH_GRPC_ADDR")
+	case PushTransportHTTP:
+		cfg.PushHTTPURL, err = requireString("PUSH_HTTP_URL")
+	default:
+		err = fmt.Errorf("config: PUSH_TRANSPORT must be %q or %q, got %q", PushTransportGRPC, PushTransportHTTP, cfg.PushTransport)
+	}
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.GRPCAddr, err = requireString("GRPC_ADDR")
 	if err != nil {
 		return Config{}, err
 	}
 	cfg.PushRequestTimeout, err = optionalDuration("PUSH_REQUEST_TIMEOUT", time.Second)
 	if err != nil {
 		return Config{}, err
+	}
+	cfg.GRPCAddr, err = requireString("GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PushGRPCAddr, err = requireString("PUSH_GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.BrokerBrokers, err = requireStringList("BROKER_BROKERS")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripEventsTopic, err = requireString("TRIP_EVENTS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsTopic, err = requireString("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsDLQTopic, err = requireString("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConsumerGroup, err = requireString("CONSUMER_GROUP")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.BrokerBrokers, err = requireStringList("BROKER_BROKERS")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripEventsTopic, err = requireString("TRIP_EVENTS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsTopic, err = requireString("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsDLQTopic, err = requireString("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConsumerGroup, err = requireString("CONSUMER_GROUP")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.ConsumerConcurrency, err = optionalInt("CONSUMER_CONCURRENCY", 4)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.ConsumerConcurrency < 1 {
+		return Config{}, fmt.Errorf("config: CONSUMER_CONCURRENCY must be >= 1")
 	}
 
 	return cfg, nil
@@ -158,4 +248,28 @@ func optionalDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("config: env var %s must be a valid duration (e.g. \"5s\"): %w", key, err)
 	}
 	return value, nil
+}
+
+func requireStringList(key string) ([]string, error) {
+	raw, err := requireString(key)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("config: env var %s must contain at least one value", key)
+	}
+	return out, nil
+}
+
+func optionalString(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
 }
